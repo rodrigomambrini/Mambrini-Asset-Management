@@ -122,10 +122,15 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-// Accepts an already-ISO date as-is; otherwise falls back to the browser's date
-// parser (handles common spreadsheet exports like "8/14/2026").
+// Accepts an already-ISO date as-is; a Google Sheets date serial (days since
+// 1899-12-30, returned when UNFORMATTED_VALUE hits an auto-detected date cell);
+// or falls back to the browser's date parser for other formats.
 function normalizeDate(raw) {
-  if (!raw) return "";
+  if (raw === null || raw === undefined || raw === "") return "";
+  if (typeof raw === "number") {
+    const d = new Date(Math.round((raw - 25569) * 86400 * 1000));
+    return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+  }
   const trimmed = raw.toString().trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   const d = new Date(trimmed);
@@ -278,7 +283,7 @@ function buildTrendCell(asset) {
 
 async function fetchSheetRows(cfg) {
   const range = cfg.range || DEFAULT_SHEET_RANGE;
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${encodeURIComponent(range)}?key=${encodeURIComponent(cfg.apiKey)}`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&key=${encodeURIComponent(cfg.apiKey)}`;
   const res = await fetch(url);
   const data = await res.json().catch(() => null);
   if (!res.ok) {
