@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Portfolio — Mambrini Asset Management</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="brand-header">
+    <div class="brand-header-inner">
+      <div class="brand-rule"></div>
+      <h1 class="brand-name">Mambrini</h1>
+      <p class="brand-subtitle">Asset Management</p>
+      <div class="brand-rule"></div>
+    </div>
+  </header>
+
+  <nav class="site-nav">
+    <div class="site-nav-inner">
+      <div class="nav-tabs">
+        <a href="index.html" class="nav-tab">Home</a>
+        <a href="portfolio.html" class="nav-tab active">Portfolio</a>
+        <a href="research.html" class="nav-tab">Research</a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="app">
+    <header class="topbar">
+      <h1>Portfolio</h1>
+      <div class="topbar-actions">
+        <span id="lastUpdated" class="muted"></span>
+        <button id="refreshBtn" class="btn btn-secondary" type="button">Refresh Data</button>
+      </div>
+    </header>
+
+    <details class="card settings" id="settingsPanel">
+      <summary>API Settings</summary>
+      <div class="settings-body collapse-body">
+        <div class="field-group grow">
+          <label for="brapiToken">brapi.dev API Token</label>
+          <input id="brapiToken" type="password" placeholder="Paste your token" autocomplete="off" />
+        </div>
+        <div class="field-group field-submit">
+          <label>&nbsp;</label>
+          <button id="saveTokenBtn" class="btn btn-secondary" type="button">Save Token</button>
+        </div>
+      </div>
+      <p class="muted">Used to fetch B3 stock prices for Equities. Get a free token at <a href="https://brapi.dev/dashboard" target="_blank" rel="noopener">brapi.dev/dashboard</a>. Stored only in this browser's local storage — never sent anywhere but brapi.dev.</p>
+    </details>
+
+    <section class="summary" id="summary">
+      <div class="summary-card">
+        <div class="summary-label">Total Value (USD)</div>
+        <div class="summary-value" id="totalValue">$0.00</div>
+      </div>
+      <div class="summary-card">
+        <div class="summary-label">Total Cost Basis (USD)</div>
+        <div class="summary-value" id="totalCost">$0.00</div>
+      </div>
+      <div class="summary-card">
+        <div class="summary-label">Total Gain / Loss (USD)</div>
+        <div class="summary-value" id="totalGain">$0.00</div>
+        <div class="summary-sub" id="totalGainPct">0.00%</div>
+      </div>
+    </section>
+
+    <section class="summary hidden" id="summaryBRL">
+      <div class="summary-card">
+        <div class="summary-label">Total Value (BRL)</div>
+        <div class="summary-value" id="totalValueBRL">R$0,00</div>
+      </div>
+      <div class="summary-card">
+        <div class="summary-label">Total Invested (BRL)</div>
+        <div class="summary-value" id="totalCostBRL">R$0,00</div>
+      </div>
+      <div class="summary-card">
+        <div class="summary-label">Total Gain / Loss (BRL)</div>
+        <div class="summary-value" id="totalGainBRL">R$0,00</div>
+        <div class="summary-sub" id="totalGainPctBRL">0.00%</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Add Asset</h2>
+      <form id="assetForm" class="asset-form" autocomplete="off">
+        <div class="field-group">
+          <label for="assetType">Type</label>
+          <select id="assetType">
+            <option value="crypto">Crypto (auto price)</option>
+            <option value="selic">Tesouro Selic (auto return)</option>
+            <option value="equity">Equities (B3, auto price)</option>
+          </select>
+        </div>
+
+        <div class="field-group grow" id="nameFieldWrap">
+          <label for="assetName" id="assetNameLabel">Asset</label>
+          <input id="assetName" type="text" placeholder="Search e.g. bitcoin, ethereum..." required />
+          <div id="suggestions" class="suggestions hidden"></div>
+          <input type="hidden" id="coingeckoId" />
+        </div>
+
+        <div class="field-group" id="quantityWrap">
+          <label for="quantity">Quantity</label>
+          <input id="quantity" type="number" step="any" min="0" placeholder="0.00" required />
+        </div>
+
+        <div class="field-group" id="purchasePriceWrap">
+          <label for="purchasePrice" id="purchasePriceLabel">Purchase Price (USD)</label>
+          <input id="purchasePrice" type="number" step="any" min="0" placeholder="0.00" required />
+        </div>
+
+        <div class="field-group hidden" id="selicAmountWrap">
+          <label for="selicAmount">Amount Invested (BRL)</label>
+          <input id="selicAmount" type="number" step="any" min="0" placeholder="0.00" />
+        </div>
+
+        <div class="field-group hidden" id="selicDateWrap">
+          <label for="selicDate">Purchase Date</label>
+          <input id="selicDate" type="date" />
+        </div>
+
+        <div class="field-group field-submit">
+          <label>&nbsp;</label>
+          <button type="submit" class="btn btn-primary">Add Asset</button>
+        </div>
+      </form>
+      <p id="selicHint" class="muted hidden">Return is calculated by compounding the actual daily Selic rate (Banco Central série 11) for every business day from your purchase date to today — no manual rate entry needed. Older purchase dates may take a moment to fetch.</p>
+      <p id="equityHint" class="muted hidden">Enter the exact B3 ticker (e.g. ASAI3, PETR4, VALE3). Current price and 30-day trend are fetched automatically via <a href="https://brapi.dev/" target="_blank" rel="noopener">brapi.dev</a> — add your API token above first.</p>
+      <p id="formError" class="error hidden"></p>
+    </section>
+
+    <section class="card">
+      <div class="table-header">
+        <h2>Holdings</h2>
+      </div>
+      <div class="table-wrap">
+        <table id="holdingsTable">
+          <thead>
+            <tr>
+              <th>Asset</th>
+              <th>Type</th>
+              <th class="num">Quantity</th>
+              <th class="num">Purchase Price</th>
+              <th class="num">Current Price</th>
+              <th class="num">Trend (30D)</th>
+              <th class="num">Value</th>
+              <th class="num">Gain / Loss</th>
+              <th class="num">Gain / Loss %</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="holdingsBody">
+          </tbody>
+        </table>
+        <p id="emptyState" class="muted empty-state">No assets yet. Add one above to get started.</p>
+      </div>
+    </section>
+
+    <footer class="footnote">
+      Crypto prices from <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a>. Tesouro Selic returns from the <a href="https://dadosabertos.bcb.gov.br/dataset/11-taxa-de-juros---selic" target="_blank" rel="noopener">Banco Central (SGS série 11)</a>. B3 stock prices from <a href="https://brapi.dev/" target="_blank" rel="noopener">brapi.dev</a>. Data and your API token are stored locally in your browser only.
+    </footer>
+  </div>
+
+  <script src="site.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

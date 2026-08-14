@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Research — Mambrini Asset Management</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="brand-header">
+    <div class="brand-header-inner">
+      <div class="brand-rule"></div>
+      <h1 class="brand-name">Mambrini</h1>
+      <p class="brand-subtitle">Asset Management</p>
+      <div class="brand-rule"></div>
+    </div>
+  </header>
+
+  <nav class="site-nav">
+    <div class="site-nav-inner">
+      <div class="nav-tabs">
+        <a href="index.html" class="nav-tab">Home</a>
+        <a href="portfolio.html" class="nav-tab">Portfolio</a>
+        <a href="research.html" class="nav-tab active">Research</a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="app">
+    <div class="hero">
+      <h1>Research</h1>
+      <p>Notes and articles on markets, macro, and portfolio strategy.</p>
+    </div>
+
+    <!--
+      To add a new article: copy one <details class="card article"> block below,
+      edit the title/date/tags/body, and paste it above the others (newest first).
+    -->
+
+    <details class="card article">
+      <summary>
+        <span class="article-title">[Article title]</span>
+        <span class="article-date">[Month Year]</span>
+      </summary>
+      <div class="article-body collapse-body">
+        <p>[Write your article here. This is a placeholder entry — replace the title, date, tags, and this body text with your actual notes.]</p>
+        <p>[A second paragraph, if needed.]</p>
+        <div class="article-tags">
+          <span class="tag">macro</span>
+          <span class="tag">example</span>
+        </div>
+      </div>
+    </details>
+
+    <details class="card article">
+      <summary>
+        <span class="article-title">[Another article title]</span>
+        <span class="article-date">[Month Year]</span>
+      </summary>
+      <div class="article-body collapse-body">
+        <p>[Another placeholder entry. Duplicate this block for each new piece and delete these two once you've added real content.]</p>
+        <div class="article-tags">
+          <span class="tag">equities</span>
+        </div>
+      </div>
+    </details>
+
+    <footer class="footnote">
+      Track your holdings on the <a href="portfolio.html">Portfolio</a> tab.
+    </footer>
+  </div>
+
+  <script src="site.js"></script>
+</body>
+</html>
