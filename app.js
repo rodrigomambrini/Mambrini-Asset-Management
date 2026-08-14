@@ -1,8 +1,18 @@
-const STORAGE_KEY = "portfolio-tracker-assets";
 const API_BASE = "https://api.coingecko.com/api/v3";
 
 const TYPE_LABELS = { crypto: "Crypto", selic: "Tesouro Selic", equity: "Equities" };
+const TYPE_MAP = {
+  crypto: "crypto",
+  selic: "selic",
+  equity: "equity",
+  equities: "equity",
+  stock: "equity",
+  stocks: "equity",
+};
+
 const BRAPI_TOKEN_KEY = "portfolio-tracker-brapi-token";
+const SHEETS_CONFIG_KEY = "portfolio-tracker-sheets-config";
+const DEFAULT_SHEET_RANGE = "Sheet1!A2:E";
 
 /** @typedef {{id:string, type:'crypto', name:string, symbol:string, image:string, coingeckoId:string, quantity:number, purchasePrice:number, currentPrice:number|null}} CryptoAsset */
 /** @typedef {{id:string, type:'equity', ticker:string, name:string, image:string, quantity:number, purchasePrice:number, currentPrice:number|null, historical:{date:number, close:number}[]|null}} EquityAsset */
@@ -10,35 +20,23 @@ const BRAPI_TOKEN_KEY = "portfolio-tracker-brapi-token";
 /** @typedef {CryptoAsset|EquityAsset|SelicAsset} Asset */
 
 /** @type {Asset[]} */
-let assets = loadAssets();
-let selectedSuggestion = null;
-let searchDebounce = null;
+let assets = [];
+
+// Caches a Sheet asset name -> resolved CoinGecko coin for the life of the page,
+// so re-fetching the sheet doesn't re-search CoinGecko for names we already matched.
+const coingeckoIdCache = new Map();
 
 const el = {
-  form: document.getElementById("assetForm"),
-  assetType: document.getElementById("assetType"),
-  nameFieldWrap: document.getElementById("nameFieldWrap"),
-  assetNameLabel: document.getElementById("assetNameLabel"),
-  assetName: document.getElementById("assetName"),
-  coingeckoId: document.getElementById("coingeckoId"),
-  suggestions: document.getElementById("suggestions"),
-  quantityWrap: document.getElementById("quantityWrap"),
-  quantity: document.getElementById("quantity"),
-  purchasePriceWrap: document.getElementById("purchasePriceWrap"),
-  purchasePriceLabel: document.getElementById("purchasePriceLabel"),
-  purchasePrice: document.getElementById("purchasePrice"),
-  selicAmountWrap: document.getElementById("selicAmountWrap"),
-  selicAmount: document.getElementById("selicAmount"),
-  selicDateWrap: document.getElementById("selicDateWrap"),
-  selicDate: document.getElementById("selicDate"),
-  selicHint: document.getElementById("selicHint"),
-  equityHint: document.getElementById("equityHint"),
-  settingsPanel: document.getElementById("settingsPanel"),
+  sheetId: document.getElementById("sheetId"),
+  sheetRange: document.getElementById("sheetRange"),
+  sheetApiKey: document.getElementById("sheetApiKey"),
+  saveSheetBtn: document.getElementById("saveSheetBtn"),
+  sheetsSettingsPanel: document.getElementById("sheetsSettingsPanel"),
   brapiToken: document.getElementById("brapiToken"),
   saveTokenBtn: document.getElementById("saveTokenBtn"),
-  formError: document.getElementById("formError"),
   holdingsBody: document.getElementById("holdingsBody"),
   emptyState: document.getElementById("emptyState"),
+  sheetError: document.getElementById("sheetError"),
   refreshBtn: document.getElementById("refreshBtn"),
   lastUpdated: document.getElementById("lastUpdated"),
   totalValue: document.getElementById("totalValue"),
@@ -52,25 +50,6 @@ const el = {
   totalGainPctBRL: document.getElementById("totalGainPctBRL"),
 };
 
-function loadAssets() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    // migrate legacy "other" type saved by earlier versions of this app
-    return parsed.map((a) => (a.type === "other" ? { ...a, type: "equity" } : a));
-  } catch {
-    return [];
-  }
-}
-
-function saveAssets() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(assets));
-}
-
-function uid() {
-  return Math.random().toString(36).slice(2) + Date.now().toString(36);
-}
-
 function getBrapiToken() {
   return localStorage.getItem(BRAPI_TOKEN_KEY) || "";
 }
@@ -80,19 +59,78 @@ function setBrapiToken(token) {
   else localStorage.removeItem(BRAPI_TOKEN_KEY);
 }
 
+function getSheetsConfig() {
+  try {
+    return JSON.parse(localStorage.getItem(SHEETS_CONFIG_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function setSheetsConfig(cfg) {
+  localStorage.setItem(SHEETS_CONFIG_KEY, JSON.stringify(cfg));
+}
+
+function extractSpreadsheetId(input) {
+  const trimmed = input.trim();
+  const match = trimmed.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  return match ? match[1] : trimmed;
+}
+
 el.brapiToken.value = getBrapiToken();
-el.settingsPanel.open = !getBrapiToken();
+
+const sheetsCfg = getSheetsConfig();
+el.sheetId.value = sheetsCfg.spreadsheetId || "";
+el.sheetRange.value = sheetsCfg.range || "";
+el.sheetApiKey.value = sheetsCfg.apiKey || "";
+el.sheetsSettingsPanel.open = !sheetsCfg.spreadsheetId || !sheetsCfg.apiKey;
 
 el.saveTokenBtn.addEventListener("click", () => {
   setBrapiToken(el.brapiToken.value.trim());
-  el.settingsPanel.open = false;
-  refreshMarketData();
+  refreshAll();
+});
+
+el.saveSheetBtn.addEventListener("click", () => {
+  const cfg = {
+    spreadsheetId: extractSpreadsheetId(el.sheetId.value),
+    range: el.sheetRange.value.trim() || DEFAULT_SHEET_RANGE,
+    apiKey: el.sheetApiKey.value.trim(),
+  };
+  setSheetsConfig(cfg);
+  el.sheetsSettingsPanel.open = false;
+  refreshAll();
 });
 
 function formatCurrency(n, currency = "USD") {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   const locale = currency === "BRL" ? "pt-BR" : "en-US";
   return n.toLocaleString(locale, { style: "currency", currency, maximumFractionDigits: Math.abs(n) < 1 ? 6 : 2 });
+}
+
+function formatPct(n) {
+  if (n === null || n === undefined || Number.isNaN(n)) return "—";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+}
+
+function escapeHtml(str) {
+  return (str ?? "")
+    .toString()
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Accepts an already-ISO date as-is; otherwise falls back to the browser's date
+// parser (handles common spreadsheet exports like "8/14/2026").
+function normalizeDate(raw) {
+  if (!raw) return "";
+  const trimmed = raw.toString().trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
+  if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return "";
 }
 
 const BCB_SGS_BASE = "https://api.bcb.gov.br/dados/serie/bcdata.sgs";
@@ -166,14 +204,6 @@ async function brapiFetch(path) {
   return data;
 }
 
-// Used when adding a new equity: validates the ticker and fetches its current quote in one call.
-async function fetchSingleEquityQuote(ticker) {
-  const data = await brapiFetch(`/quote?symbols=${encodeURIComponent(ticker)}`);
-  const result = (data.results || [])[0];
-  if (!result || !result.data) throw new Error(`Ticker "${ticker}" not found on B3.`);
-  return result.data;
-}
-
 // Refreshes current price + 30-day history for every equity holding in one batched call per endpoint.
 async function fetchEquityMarketData() {
   const equities = assets.filter((a) => a.type === "equity" && a.ticker);
@@ -244,255 +274,68 @@ function buildTrendCell(asset) {
   `;
 }
 
-function formatPct(n) {
-  if (n === null || n === undefined || Number.isNaN(n)) return "—";
-  return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
+// --- Google Sheets ---
+
+async function fetchSheetRows(cfg) {
+  const range = cfg.range || DEFAULT_SHEET_RANGE;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${encodeURIComponent(range)}?key=${encodeURIComponent(cfg.apiKey)}`;
+  const res = await fetch(url);
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.error?.message || "Failed to read the Google Sheet. Check the sheet ID, range, sharing, and API key.");
+  }
+  return data.values || [];
 }
 
-// --- Asset type toggle ---
-el.assetType.addEventListener("change", () => {
-  const type = el.assetType.value;
-  const isCrypto = type === "crypto";
-  const isEquity = type === "equity";
-  const isSelic = type === "selic";
+function parseSheetRows(rows) {
+  const parsed = [];
+  const skipped = [];
+  rows.forEach((row, i) => {
+    const [rawName, rawType, rawQty, rawPrice, rawDate] = row;
+    if (!rawName || !rawType) return;
 
-  el.assetNameLabel.textContent = isCrypto ? "Asset" : isEquity ? "Ticker (B3)" : "Label (optional)";
-  el.assetName.required = !isSelic;
-  el.assetName.placeholder = isCrypto
-    ? "Search e.g. bitcoin, ethereum..."
-    : isSelic
-    ? "e.g. Tesouro Selic 2029 (optional)"
-    : "e.g. ASAI3";
+    const type = TYPE_MAP[rawType.toString().trim().toLowerCase()];
+    const quantity = parseFloat(rawQty);
+    const purchasePrice = parseFloat(rawPrice);
 
-  el.quantityWrap.classList.toggle("hidden", isSelic);
-  el.quantity.required = !isSelic;
+    if (!type) {
+      skipped.push(`Row ${i + 2}: unknown Type "${rawType}".`);
+      return;
+    }
+    if (!Number.isFinite(quantity) || !Number.isFinite(purchasePrice)) {
+      skipped.push(`Row ${i + 2}: invalid Quantity or Purchase Price.`);
+      return;
+    }
 
-  el.purchasePriceLabel.textContent = isEquity ? "Purchase Price (BRL)" : "Purchase Price (USD)";
-  el.purchasePriceWrap.classList.toggle("hidden", isSelic);
-  el.purchasePrice.required = !isSelic;
-
-  el.selicAmountWrap.classList.toggle("hidden", !isSelic);
-  el.selicAmount.required = isSelic;
-  el.selicDateWrap.classList.toggle("hidden", !isSelic);
-  el.selicDate.required = isSelic;
-  el.selicHint.classList.toggle("hidden", !isSelic);
-  el.equityHint.classList.toggle("hidden", !isEquity);
-
-  if (isSelic && !el.selicDate.value) {
-    el.selicDate.value = new Date().toISOString().slice(0, 10);
-  }
-
-  el.coingeckoId.value = "";
-  selectedSuggestion = null;
-  el.suggestions.classList.add("hidden");
-});
-
-// --- Coin search suggestions ---
-el.assetName.addEventListener("input", () => {
-  el.coingeckoId.value = "";
-  selectedSuggestion = null;
-  if (el.assetType.value !== "crypto") return;
-
-  const query = el.assetName.value.trim();
-  clearTimeout(searchDebounce);
-  if (query.length < 2) {
-    el.suggestions.classList.add("hidden");
-    el.suggestions.innerHTML = "";
-    return;
-  }
-  searchDebounce = setTimeout(() => searchCoins(query), 350);
-});
-
-document.addEventListener("click", (e) => {
-  if (!el.suggestions.contains(e.target) && e.target !== el.assetName) {
-    el.suggestions.classList.add("hidden");
-  }
-});
-
-async function searchCoins(query) {
-  try {
-    const res = await fetch(`${API_BASE}/search?query=${encodeURIComponent(query)}`);
-    if (!res.ok) throw new Error("search failed");
-    const data = await res.json();
-    renderSuggestions((data.coins || []).slice(0, 8));
-  } catch (err) {
-    el.suggestions.innerHTML = `<div class="suggestion-item muted">Search unavailable — try again</div>`;
-    el.suggestions.classList.remove("hidden");
-  }
-}
-
-function renderSuggestions(coins) {
-  if (!coins.length) {
-    el.suggestions.innerHTML = `<div class="suggestion-item muted">No matches</div>`;
-    el.suggestions.classList.remove("hidden");
-    return;
-  }
-  el.suggestions.innerHTML = coins
-    .map(
-      (c) => `
-      <div class="suggestion-item" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-symbol="${escapeHtml(c.symbol)}" data-image="${c.thumb || ""}">
-        ${c.thumb ? `<img src="${c.thumb}" alt="" />` : ""}
-        <span>${escapeHtml(c.name)}</span>
-        <span class="suggestion-symbol">${escapeHtml(c.symbol)}</span>
-      </div>`
-    )
-    .join("");
-  el.suggestions.classList.remove("hidden");
-
-  el.suggestions.querySelectorAll(".suggestion-item[data-id]").forEach((item) => {
-    item.addEventListener("click", () => {
-      selectedSuggestion = {
-        id: item.dataset.id,
-        name: item.dataset.name,
-        symbol: item.dataset.symbol,
-        image: item.dataset.image,
-      };
-      el.assetName.value = `${item.dataset.name} (${item.dataset.symbol.toUpperCase()})`;
-      el.coingeckoId.value = item.dataset.id;
-      el.suggestions.classList.add("hidden");
+    parsed.push({
+      type,
+      rawName: rawName.toString().trim(),
+      quantity,
+      purchasePrice,
+      purchaseDate: normalizeDate(rawDate),
     });
   });
+  return { parsed, skipped };
 }
 
-function escapeHtml(str) {
-  return (str ?? "")
-    .toString()
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+// Matches a free-text asset name from the sheet to a CoinGecko coin id via search,
+// preferring an exact name/symbol match over CoinGecko's top result.
+async function resolveCoingeckoCoin(name) {
+  const key = name.toLowerCase();
+  if (coingeckoIdCache.has(key)) return coingeckoIdCache.get(key);
+
+  const res = await fetch(`${API_BASE}/search?query=${encodeURIComponent(name)}`);
+  if (!res.ok) throw new Error(`CoinGecko search failed for "${name}".`);
+  const data = await res.json();
+  const coins = data.coins || [];
+  const exact = coins.find((c) => c.name.toLowerCase() === key || c.symbol.toLowerCase() === key);
+  const match = exact || coins[0] || null;
+
+  const result = match ? { id: match.id, name: match.name, symbol: match.symbol, image: match.thumb } : null;
+  coingeckoIdCache.set(key, result);
+  return result;
 }
 
-// --- Add asset ---
-el.form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  el.formError.classList.add("hidden");
-
-  const type = el.assetType.value;
-
-  if (type === "crypto") {
-    const quantity = parseFloat(el.quantity.value);
-    const purchasePrice = parseFloat(el.purchasePrice.value);
-
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      return showFormError("Enter a valid quantity greater than 0.");
-    }
-    if (!Number.isFinite(purchasePrice) || purchasePrice < 0) {
-      return showFormError("Enter a valid purchase price.");
-    }
-    if (!selectedSuggestion || !el.coingeckoId.value) {
-      return showFormError("Pick a coin from the suggestions list.");
-    }
-
-    const asset = {
-      id: uid(),
-      type: "crypto",
-      name: selectedSuggestion.name,
-      symbol: selectedSuggestion.symbol,
-      image: selectedSuggestion.image,
-      coingeckoId: selectedSuggestion.id,
-      quantity,
-      purchasePrice,
-      currentPrice: null,
-    };
-    assets.push(asset);
-    saveAssets();
-    resetForm();
-    render();
-    await refreshMarketData();
-  } else if (type === "equity") {
-    const quantity = parseFloat(el.quantity.value);
-    const purchasePrice = parseFloat(el.purchasePrice.value);
-    const ticker = el.assetName.value.trim().toUpperCase();
-
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      return showFormError("Enter a valid quantity greater than 0.");
-    }
-    if (!Number.isFinite(purchasePrice) || purchasePrice < 0) {
-      return showFormError("Enter a valid purchase price.");
-    }
-    if (!ticker) return showFormError("Enter a B3 ticker, e.g. ASAI3.");
-
-    let quote;
-    try {
-      quote = await fetchSingleEquityQuote(ticker);
-    } catch (err) {
-      return showFormError(err.message);
-    }
-
-    const asset = {
-      id: uid(),
-      type: "equity",
-      ticker,
-      name: quote.longName || quote.shortName || ticker,
-      image: quote.logourl || "",
-      quantity,
-      purchasePrice,
-      currentPrice: quote.regularMarketPrice,
-      historical: null,
-    };
-    assets.push(asset);
-    saveAssets();
-    resetForm();
-    render();
-    await refreshMarketData();
-  } else {
-    // Tesouro Selic
-    const amount = parseFloat(el.selicAmount.value);
-    const dateStr = el.selicDate.value;
-    const name = el.assetName.value.trim() || "Tesouro Selic";
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return showFormError("Enter a valid amount invested.");
-    }
-    if (!dateStr) {
-      return showFormError("Enter the purchase date.");
-    }
-    if (new Date(`${dateStr}T00:00:00`) > new Date()) {
-      return showFormError("Purchase date can't be in the future.");
-    }
-
-    const asset = {
-      id: uid(),
-      type: "selic",
-      name,
-      principal: amount,
-      purchaseDate: dateStr,
-      selicFactor: null,
-      selicFactorAsOf: null,
-      selicLastDailyRate: null,
-    };
-    assets.push(asset);
-    saveAssets();
-    resetForm();
-    render();
-    await refreshMarketData();
-  }
-});
-
-function showFormError(msg) {
-  el.formError.textContent = msg;
-  el.formError.classList.remove("hidden");
-}
-
-function resetForm() {
-  el.form.reset();
-  el.assetType.dispatchEvent(new Event("change"));
-  el.coingeckoId.value = "";
-  selectedSuggestion = null;
-}
-
-// --- Delete asset ---
-el.holdingsBody.addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-delete]");
-  if (!btn) return;
-  assets = assets.filter((a) => a.id !== btn.dataset.delete);
-  saveAssets();
-  render();
-});
-
-// --- Fetch live crypto prices ---
 async function fetchCryptoPrices() {
   const ids = [...new Set(assets.filter((a) => a.type === "crypto").map((a) => a.coingeckoId))];
   if (!ids.length) return;
@@ -509,9 +352,8 @@ async function fetchCryptoPrices() {
   });
 }
 
-// --- Fetch historical Selic rates and compound them into a return factor ---
 async function fetchSelicRatesForAllAssets() {
-  const selicAssets = assets.filter((a) => a.type === "selic");
+  const selicAssets = assets.filter((a) => a.type === "selic" && a.purchaseDate);
   if (!selicAssets.length) return;
 
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -534,30 +376,109 @@ async function fetchSelicRatesForAllAssets() {
   }
 }
 
-async function refreshMarketData() {
-  const hasCrypto = assets.some((a) => a.type === "crypto");
-  const hasSelic = assets.some((a) => a.type === "selic");
-  const hasEquity = assets.some((a) => a.type === "equity" && a.ticker);
-  if (!hasCrypto && !hasSelic && !hasEquity) {
+// Turns parsed sheet rows into typed Asset objects, resolving CoinGecko ids for crypto rows.
+async function buildAssetsFromRows(parsedRows) {
+  const built = [];
+  const errors = [];
+
+  for (const r of parsedRows) {
+    if (r.type === "crypto") {
+      let coin;
+      try {
+        coin = await resolveCoingeckoCoin(r.rawName);
+      } catch (err) {
+        errors.push(err.message);
+        continue;
+      }
+      if (!coin) {
+        errors.push(`No CoinGecko match found for "${r.rawName}".`);
+        continue;
+      }
+      built.push({
+        type: "crypto",
+        name: coin.name,
+        symbol: coin.symbol,
+        image: coin.image,
+        coingeckoId: coin.id,
+        quantity: r.quantity,
+        purchasePrice: r.purchasePrice,
+        currentPrice: null,
+      });
+    } else if (r.type === "equity") {
+      built.push({
+        type: "equity",
+        ticker: r.rawName.toUpperCase(),
+        name: r.rawName,
+        image: "",
+        quantity: r.quantity,
+        purchasePrice: r.purchasePrice,
+        currentPrice: null,
+        historical: null,
+      });
+    } else {
+      if (!r.purchaseDate) {
+        errors.push(`"${r.rawName}" is missing a valid Purchase Date.`);
+        continue;
+      }
+      built.push({
+        type: "selic",
+        name: r.rawName,
+        principal: r.quantity * r.purchasePrice,
+        purchaseDate: r.purchaseDate,
+        selicFactor: null,
+        selicFactorAsOf: null,
+        selicLastDailyRate: null,
+      });
+    }
+  }
+
+  return { built, errors };
+}
+
+async function refreshAll() {
+  const cfg = getSheetsConfig();
+  el.sheetError.classList.add("hidden");
+
+  if (!cfg.spreadsheetId || !cfg.apiKey) {
+    assets = [];
     render();
+    el.lastUpdated.textContent = "Add your Google Sheet ID and API key in Settings to load your portfolio.";
     return;
   }
 
   el.refreshBtn.disabled = true;
   el.refreshBtn.textContent = "Refreshing…";
 
-  const results = await Promise.allSettled([fetchCryptoPrices(), fetchSelicRatesForAllAssets(), fetchEquityMarketData()]);
-  const errors = results.filter((r) => r.status === "rejected").map((r) => r.reason?.message || "Update failed.");
+  const errors = [];
 
-  saveAssets();
-  el.lastUpdated.textContent = errors.length ? errors.join(" ") : `Updated ${new Date().toLocaleTimeString()}`;
+  try {
+    const rows = await fetchSheetRows(cfg);
+    const { parsed, skipped } = parseSheetRows(rows);
+    errors.push(...skipped);
+
+    const { built, errors: buildErrors } = await buildAssetsFromRows(parsed);
+    errors.push(...buildErrors);
+    assets = built;
+
+    const results = await Promise.allSettled([fetchCryptoPrices(), fetchSelicRatesForAllAssets(), fetchEquityMarketData()]);
+    errors.push(...results.filter((r) => r.status === "rejected").map((r) => r.reason?.message || "Update failed."));
+  } catch (err) {
+    errors.unshift(err.message || "Failed to load the Google Sheet.");
+    assets = [];
+  }
+
+  if (errors.length) {
+    el.sheetError.textContent = errors.join(" ");
+    el.sheetError.classList.remove("hidden");
+  }
+  el.lastUpdated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
 
   el.refreshBtn.disabled = false;
   el.refreshBtn.textContent = "Refresh Data";
   render();
 }
 
-el.refreshBtn.addEventListener("click", refreshMarketData);
+el.refreshBtn.addEventListener("click", refreshAll);
 
 // --- Render ---
 function render() {
@@ -627,7 +548,6 @@ function render() {
       <td class="num">${formatCurrency(value, currency)}</td>
       <td class="num ${gain !== null ? (gain >= 0 ? "positive" : "negative") : ""}">${gain !== null ? formatCurrency(gain, currency) : "—"}</td>
       <td class="num ${gainPct !== null ? (gainPct >= 0 ? "positive" : "negative") : ""}">${formatPct(gainPct)}</td>
-      <td><button class="btn-icon" data-delete="${a.id}" type="button">Remove</button></td>
     `;
     el.holdingsBody.appendChild(tr);
   });
@@ -658,6 +578,4 @@ function render() {
 
 // --- Init ---
 render();
-if (assets.some((a) => a.type === "crypto" || a.type === "selic" || a.type === "equity")) {
-  refreshMarketData();
-}
+refreshAll();
