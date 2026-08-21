@@ -11,8 +11,7 @@ const TYPE_MAP = {
 };
 
 const BRAPI_TOKEN_KEY = "portfolio-tracker-brapi-token";
-const SHEETS_CONFIG_KEY = "portfolio-tracker-sheets-config";
-const DEFAULT_SHEET_RANGE = "Sheet1!A2:E";
+const PORTFOLIO_ENDPOINT = "https://script.google.com/macros/s/AKfycbxVLj6O-3nFSnlacvvSifmPVI1NdC4k_dATSZQyZ5H8B0Y4zAgoajxw9kdAYG4OK6hu_Q/exec";
 
 /** @typedef {{id:string, type:'crypto', name:string, symbol:string, image:string, coingeckoId:string, quantity:number, purchasePrice:number, currentPrice:number|null}} CryptoAsset */
 /** @typedef {{id:string, type:'equity', ticker:string, name:string, image:string, quantity:number, purchasePrice:number, currentPrice:number|null, historical:{date:number, close:number}[]|null}} EquityAsset */
@@ -27,11 +26,6 @@ let assets = [];
 const coingeckoIdCache = new Map();
 
 const el = {
-  sheetId: document.getElementById("sheetId"),
-  sheetRange: document.getElementById("sheetRange"),
-  sheetApiKey: document.getElementById("sheetApiKey"),
-  saveSheetBtn: document.getElementById("saveSheetBtn"),
-  sheetsSettingsPanel: document.getElementById("sheetsSettingsPanel"),
   brapiToken: document.getElementById("brapiToken"),
   saveTokenBtn: document.getElementById("saveTokenBtn"),
   holdingsBody: document.getElementById("holdingsBody"),
@@ -59,45 +53,10 @@ function setBrapiToken(token) {
   else localStorage.removeItem(BRAPI_TOKEN_KEY);
 }
 
-function getSheetsConfig() {
-  try {
-    return JSON.parse(localStorage.getItem(SHEETS_CONFIG_KEY)) || {};
-  } catch {
-    return {};
-  }
-}
-
-function setSheetsConfig(cfg) {
-  localStorage.setItem(SHEETS_CONFIG_KEY, JSON.stringify(cfg));
-}
-
-function extractSpreadsheetId(input) {
-  const trimmed = input.trim();
-  const match = trimmed.match(/\/d\/([a-zA-Z0-9-_]+)/);
-  return match ? match[1] : trimmed;
-}
-
 el.brapiToken.value = getBrapiToken();
-
-const sheetsCfg = getSheetsConfig();
-el.sheetId.value = sheetsCfg.spreadsheetId || "";
-el.sheetRange.value = sheetsCfg.range || "";
-el.sheetApiKey.value = sheetsCfg.apiKey || "";
-el.sheetsSettingsPanel.open = !sheetsCfg.spreadsheetId || !sheetsCfg.apiKey;
 
 el.saveTokenBtn.addEventListener("click", () => {
   setBrapiToken(el.brapiToken.value.trim());
-  refreshAll();
-});
-
-el.saveSheetBtn.addEventListener("click", () => {
-  const cfg = {
-    spreadsheetId: extractSpreadsheetId(el.sheetId.value),
-    range: el.sheetRange.value.trim() || DEFAULT_SHEET_RANGE,
-    apiKey: el.sheetApiKey.value.trim(),
-  };
-  setSheetsConfig(cfg);
-  el.sheetsSettingsPanel.open = false;
   refreshAll();
 });
 
@@ -279,17 +238,23 @@ function buildTrendCell(asset) {
   `;
 }
 
-// --- Google Sheets ---
+// --- Portfolio feed (Google Apps Script) ---
 
-async function fetchSheetRows(cfg) {
-  const range = cfg.range || DEFAULT_SHEET_RANGE;
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg.spreadsheetId)}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&key=${encodeURIComponent(cfg.apiKey)}`;
-  const res = await fetch(url);
+// The sheet itself, and the API key it may use internally, stay behind the Apps Script
+// endpoint — the browser only ever sees the JSON it returns.
+async function fetchSheetRows() {
+  const res = await fetch(PORTFOLIO_ENDPOINT);
   const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw new Error(data?.error?.message || "Failed to read the Google Sheet. Check the sheet ID, range, sharing, and API key.");
+  if (!res.ok || !data || data.success === false) {
+    throw new Error(data?.error || "Failed to load the portfolio feed.");
   }
-  return data.values || [];
+  return (data.data || []).map((row) => [
+    row["Asset Name"],
+    row["Type"],
+    row["Quantity"],
+    row["Purchase Price"],
+    row["Purchase Date"],
+  ]);
 }
 
 function parseSheetRows(rows) {
@@ -441,23 +406,14 @@ async function buildAssetsFromRows(parsedRows) {
 }
 
 async function refreshAll() {
-  const cfg = getSheetsConfig();
   el.sheetError.classList.add("hidden");
-
-  if (!cfg.spreadsheetId || !cfg.apiKey) {
-    assets = [];
-    render();
-    el.lastUpdated.textContent = "Add your Google Sheet ID and API key in Settings to load your portfolio.";
-    return;
-  }
-
   el.refreshBtn.disabled = true;
   el.refreshBtn.textContent = "Refreshing…";
 
   const errors = [];
 
   try {
-    const rows = await fetchSheetRows(cfg);
+    const rows = await fetchSheetRows();
     const { parsed, skipped } = parseSheetRows(rows);
     errors.push(...skipped);
 
@@ -468,7 +424,7 @@ async function refreshAll() {
     const results = await Promise.allSettled([fetchCryptoPrices(), fetchSelicRatesForAllAssets(), fetchEquityMarketData()]);
     errors.push(...results.filter((r) => r.status === "rejected").map((r) => r.reason?.message || "Update failed."));
   } catch (err) {
-    errors.unshift(err.message || "Failed to load the Google Sheet.");
+    errors.unshift(err.message || "Failed to load the portfolio feed.");
     assets = [];
   }
 

@@ -38,35 +38,6 @@
       </div>
     </header>
 
-    <details class="card settings" id="sheetsSettingsPanel">
-      <summary>Google Sheet Settings</summary>
-      <div class="settings-body collapse-body">
-        <div class="field-group grow">
-          <label for="sheetId">Google Sheet ID or URL</label>
-          <input id="sheetId" type="text" placeholder="Paste the sheet URL or just its ID" autocomplete="off" />
-        </div>
-        <div class="field-group grow">
-          <label for="sheetRange">Sheet Name &amp; Range</label>
-          <input id="sheetRange" type="text" placeholder="Sheet1!A2:E" autocomplete="off" />
-        </div>
-        <div class="field-group grow">
-          <label for="sheetApiKey">Google API Key</label>
-          <input id="sheetApiKey" type="password" placeholder="Paste your Sheets API key" autocomplete="off" />
-        </div>
-        <div class="field-group field-submit">
-          <label>&nbsp;</label>
-          <button id="saveSheetBtn" class="btn btn-secondary" type="button">Save &amp; Load</button>
-        </div>
-      </div>
-      <p class="muted">
-        Your portfolio lives entirely in a Google Sheet — never in this browser — so it's never lost. Setup:
-        (1) In Google Cloud Console, create a project and enable the "Google Sheets API," then create an API key restricted to that API and to this site's domain.
-        (2) In your Sheet, click Share and set general access to "Anyone with the link — Viewer."
-        (3) Give the first row these exact headers: <strong>Asset Name, Type, Quantity, Purchase Price, Purchase Date</strong> — Type must be Crypto, Selic, or Equity. For Equity, Asset Name is the B3 ticker (e.g. PETR4). For Selic, Quantity × Purchase Price is the amount invested (e.g. Quantity 1, Purchase Price = amount in BRL) and Purchase Date is required. Dates are clearest as plain text in YYYY-MM-DD.
-        (4) Paste the sheet's URL (or ID), the tab name and data range (default range skips the header row), and your API key above.
-      </p>
-    </details>
-
     <details class="card settings" id="brapiSettingsPanel">
       <summary>brapi.dev API Settings</summary>
       <div class="settings-body collapse-body">
@@ -136,13 +107,13 @@
           <tbody id="holdingsBody">
           </tbody>
         </table>
-        <p id="emptyState" class="muted empty-state">No assets loaded yet. Add your Google Sheet details in Settings above.</p>
+        <p id="emptyState" class="muted empty-state">No assets found in the portfolio sheet yet.</p>
         <p id="sheetError" class="error hidden"></p>
       </div>
     </section>
 
     <footer class="footnote">
-      Portfolio data is read live from your Google Sheet — edit rows there, then click Refresh. Crypto prices from <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a>. Tesouro Selic returns from the <a href="https://dadosabertos.bcb.gov.br/dataset/11-taxa-de-juros---selic" target="_blank" rel="noopener">Banco Central (SGS série 11)</a>. B3 stock prices from <a href="https://brapi.dev/" target="_blank" rel="noopener">brapi.dev</a>. Your Sheets/brapi API keys are stored only in this browser's local storage.
+      Portfolio data is read live from a Google Sheet via a private API endpoint — edit rows there, then click Refresh. Crypto prices from <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a>. Tesouro Selic returns from the <a href="https://dadosabertos.bcb.gov.br/dataset/11-taxa-de-juros---selic" target="_blank" rel="noopener">Banco Central (SGS série 11)</a>. B3 stock prices from <a href="https://brapi.dev/" target="_blank" rel="noopener">brapi.dev</a>. Your brapi API key is stored only in this browser's local storage.
     </footer>
   </div>
 
